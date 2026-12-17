@@ -26,7 +26,10 @@ The build is based on the instructions in
 GN arguments. Chromium requires Cromite's prebuilt Docker/toolchain setup and
 a configured self-hosted runner; this repository does not yet include a
 Chocolate Browser CI or release workflow. The intended release asset filename
-is `arm64_ChocolateBrowser.apk`.
+is `arm64_ChocolateBrowser.apk`. After building from the repository root, run
+`bash tools/package-arm64-apk.sh` to copy the ARM64 output to
+`dist/arm64_ChocolateBrowser.apk`. The script accepts optional source and
+destination paths.
 
 ## Upstream and licensing
 
