@@ -12,24 +12,34 @@ the Android product name and application ID.
 - Target ABI: `arm64-v8a`
 - Release APK filename: `arm64_ChocolateBrowser.apk`
 
-The source is configured for ARM64 Android packaging. **No Chocolate Browser
-APK has been built or signed yet.** Chromium builds require a dedicated
-self-hosted runner with the Cromite build environment, substantial disk/RAM,
-and signing credentials if a signed APK is required. GitHub-hosted runners do
-not provide that build environment.
+The source is configured for ARM64 Android packaging. Chromium builds require
+a dedicated self-hosted runner with the Cromite build environment and
+substantial disk/RAM; GitHub-hosted runners do not provide that build
+environment.
 
 ## Build
 
 The build is based on the instructions in
 [`docs/HOW_TO_BUILD.md`](docs/HOW_TO_BUILD.md). Build Chromium's
 `chrome_public_apk` target for Android `arm64` using the Cromite patch set and
-GN arguments. Chromium requires Cromite's prebuilt Docker/toolchain setup and
-a configured self-hosted runner; this repository does not yet include a
-Chocolate Browser CI or release workflow. The intended release asset filename
-is `arm64_ChocolateBrowser.apk`. After building from the repository root, run
-`bash tools/package-arm64-apk.sh` to copy the ARM64 output to
-`dist/arm64_ChocolateBrowser.apk`. The script accepts optional source and
-destination paths.
+GN arguments. To publish a release, run **Actions → Release Chocolate Browser
+ARM64 APK → Run workflow** and select a source ref. The workflow builds and
+verifies the APK, then creates a GitHub Release named for the Chromium version
+and source commit.
+
+The workflow requires a self-hosted Linux x64 runner labelled
+`chocolate-browser-builder`, preconfigured with Cromite's Chromium 153 Android
+ARM64 build environment. Set the repository Actions secrets
+`CHOCOLATE_KEYSTORE_BASE64` and `CHOCOLATE_KEYSTORE_PASSWORD` to a base64
+Android keystore whose key alias is `cromite`. The build workspace must be at
+`/home/lg/working_dir`, with Chromium sources at
+`/home/lg/working_dir/chromium/src`, Cromite `depot_tools` at
+`/home/lg/working_dir/depot_tools`, and the Chocolate Browser branding patches
+already applied to the Chromium source. The workflow checks these prerequisites,
+the APK application ID, and its signature before publishing.
+
+After a manual build, run `bash tools/package-arm64-apk.sh` to copy the APK to
+`dist/arm64_ChocolateBrowser.apk`.
 
 ## Upstream and licensing
 

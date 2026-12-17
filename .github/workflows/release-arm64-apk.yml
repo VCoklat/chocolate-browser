@@ -1,0 +1,156 @@
+name: Release Chocolate Browser ARM64 APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag, or commit to build
+        required: true
+        default: main
+        type: string
+      draft:
+        description: Create a draft release for review
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chocolate-browser-arm64-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build signed Android ARM64 APK
+    runs-on: [self-hosted, linux, x64, chocolate-browser-builder]
+    timeout-minutes: 1440
+    permissions:
+      contents: read
+    outputs:
+      release_tag: ${{ steps.metadata.outputs.release_tag }}
+      source_sha: ${{ steps.metadata.outputs.source_sha }}
+      version: ${{ steps.metadata.outputs.version }}
+    env:
+      WORKSPACE: /home/lg/working_dir
+      CHROMIUM_SRC: /home/lg/working_dir/chromium/src
+      TARGET_ISDEBUG: "false"
+      USE_KEYSTORE: "true"
+    steps:
+      - name: Check out Chocolate Browser
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          path: chocolate-browser
+          persist-credentials: false
+
+      - name: Build and verify APK
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.CHOCOLATE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.CHOCOLATE_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::error::Set CHOCOLATE_KEYSTORE_BASE64 and CHOCOLATE_KEYSTORE_PASSWORD repository secrets."
+            exit 1
+          fi
+
+          test -d "$CHROMIUM_SRC"
+          test -f "$WORKSPACE/depot_tools/siso.py"
+          test -x "$CHROMIUM_SRC/third_party/llvm-build/Release+Asserts/bin/clang++"
+
+          export HOME="$WORKSPACE"
+          export KEYSTORE_PASSWORD
+          export PATH="$CHROMIUM_SRC/third_party/llvm-build/Release+Asserts/bin:$WORKSPACE/depot_tools:/usr/local/go/bin:$WORKSPACE/mtool/bin:$PATH"
+          command -v gn
+          command -v apksigner
+          command -v apkanalyzer
+
+          version="$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/chocolate-browser/build/RELEASE")"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected Chromium version in build/RELEASE: $version"
+            exit 1
+          fi
+
+          if ! grep -Fq 'Chocolate Browser' "$CHROMIUM_SRC/chrome/app/chromium_strings.grd"; then
+            echo "::error::Chromium source is missing the Chocolate Browser branding patch."
+            exit 1
+          fi
+
+          mkdir -p "$WORKSPACE/cromite"
+          cp -a "$GITHUB_WORKSPACE/chocolate-browser/." "$WORKSPACE/cromite/"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$WORKSPACE/cromite.keystore"
+          chmod 600 "$WORKSPACE/cromite.keystore"
+
+          cd "$CHROMIUM_SRC"
+
+          gn gen --args="target_os = \"android\" $(cat "$WORKSPACE/cromite/build/cromite.gn_args") target_cpu = \"arm64\"" out/arm64
+          python3 "$WORKSPACE/depot_tools/siso.py" ninja -C out/arm64 chrome_public_bundle --offline
+          python3 "$WORKSPACE/depot_tools/siso.py" ninja -C out/arm64 chrome_public_apk --offline
+
+          apk="$CHROMIUM_SRC/out/arm64/apks/ChromePublic.apk"
+          test -s "$apk"
+          app_id="$(apkanalyzer manifest application-id "$apk")"
+          if [[ "$app_id" != "com.vcoklat.chocolatebrowser" ]]; then
+            echo "::error::Unexpected APK application ID: $app_id"
+            exit 1
+          fi
+          apksigner verify "$apk"
+
+          bash "$GITHUB_WORKSPACE/chocolate-browser/tools/package-arm64-apk.sh" \
+            "$apk" \
+            "$GITHUB_WORKSPACE/dist/arm64_ChocolateBrowser.apk"
+
+          source_sha="$(git -C "$GITHUB_WORKSPACE/chocolate-browser" rev-parse HEAD)"
+          release_tag="v${version}-arm64-${source_sha:0:12}"
+          {
+            echo "version=$version"
+            echo "source_sha=$source_sha"
+            echo "release_tag=$release_tag"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK for release
+        uses: actions/upload-artifact@v4
+        with:
+          name: chocolate-browser-arm64-apk
+          path: dist/arm64_ChocolateBrowser.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified APK
+        uses: actions/download-artifact@v4
+        with:
+          name: chocolate-browser-arm64-apk
+          path: dist
+
+      - name: Create release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+          VERSION: ${{ needs.build.outputs.version }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$DRAFT" == "true" ]]; then
+            args+=(--draft)
+          fi
+          gh release create "$RELEASE_TAG" \
+            dist/arm64_ChocolateBrowser.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_SHA" \
+            --title "Chocolate Browser $VERSION (Android ARM64)" \
+            --notes "Android ARM64 APK built from Chocolate Browser commit $SOURCE_SHA." \
+            "${args[@]}"
